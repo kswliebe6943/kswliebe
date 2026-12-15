@@ -242,6 +242,7 @@ final class MainViewModel: ObservableObject {
 
         // 옛 형식으로 남은 파일이 있으면 지금 양식으로 다시 만든다.
         if let saved = outputFile, !entries.isEmpty {
+            var saveErrorMessage: String? = nil
             let entriesCopy = entries
             let name = employeeName
             Task.detached(priority: .utility) {
@@ -592,7 +593,7 @@ final class MainViewModel: ObservableObject {
                 outputFile = saved
                 settings.lastFilePath = saved?.path
             } catch {
-                error = "엑셀 파일을 만들지 못했다: \(error.localizedDescription)"
+                saveErrorMessage = "엑셀 파일을 만들지 못했다: \(error.localizedDescription)"
             }
             progress = nil
             busy = false
@@ -607,7 +608,7 @@ final class MainViewModel: ObservableObject {
                 period: ReceiptFormat.periodText(entries: all, today: now),
                 totalCount: all.count,
                 totalAmount: all.reduce(0) { $0 + $1.amount },
-                messages: error.map { [$0] } ?? []
+                messages: saveErrorMessage.map { [$0] } ?? []
             )
             moveTo(Spot(tab: .scan, page: .result))
         }

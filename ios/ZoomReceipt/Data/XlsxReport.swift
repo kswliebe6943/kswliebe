@@ -135,7 +135,7 @@ enum XlsxReport {
         let bytes = try buildBook(entries: entries, employee: employee, savedAt: savedAt)
         try save(name: name, bytes: bytes)
         deleteOtherFiles(employee: employee, keep: name)
-        let dir = try documentsDirectory()
+        let dir = documentsDirectory()
         return dir.appendingPathComponent(name)
     }
 
