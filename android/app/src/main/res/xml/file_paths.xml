@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <cache-path name="images" path="images/" />
+    <!-- 공유할 xlsx 사본을 다른 앱에 넘길 때 쓴다. -->
+    <cache-path name="share" path="share/" />
+    <!-- Android 9 이하에서 Download 폴더의 xlsx 를 다른 앱으로 열 때 쓴다. -->
+    <external-path name="downloads" path="Download/" />
+</paths>

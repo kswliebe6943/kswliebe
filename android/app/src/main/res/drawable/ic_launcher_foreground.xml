@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 적응형 아이콘 전경. 108x108 기준, 가운데 72x72 안전 영역 안에 그린다. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- 영수증 종이. 아래는 뜯은 자국. -->
+    <path
+        android:fillColor="#F5F2EC"
+        android:pathData="M37,28 H71 V75 L64.2,79 L57.4,75 L50.6,79 L43.8,75 L37,79 Z" />
+
+    <!-- 종이 위의 줄 두 개. 배경색으로 뚫는다. -->
+    <path
+        android:fillColor="@color/ic_launcher_background"
+        android:pathData="M44,38 H64 V41 H44 Z" />
+    <path
+        android:fillColor="@color/ic_launcher_background"
+        android:pathData="M44,47 H64 V50 H44 Z" />
+
+    <!-- 확인 표시. -->
+    <path
+        android:pathData="M45,61 L50,66 L62,54"
+        android:strokeColor="@color/ic_launcher_background"
+        android:strokeWidth="3.2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

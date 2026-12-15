@@ -1,0 +1,35 @@
+__pycache__/
+*.pyc
+.env
+~$*.xlsx
+uvicorn.log
+server.log
+*.log
+
+# Android
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.idea/
+android/.kotlin/
+*.apk
+
+# iOS
+ios/build/
+ios/DerivedData/
+ios/*.xcodeproj/
+ios/*.xcworkspace/
+ios/*.xcarchive/
+ios/*.ipa
+ios/Podfile.lock
+ios/Pods/
+ios/.build/
+ios/.swiftpm/
+ios/ZoomReceipt.xcodeproj/xcuserdata/
+ios/ZoomReceipt.xcodeproj/project.xcworkspace/xcuserdata/
+ios/Secrets.xcconfig
+ios/local.properties
+**/xcuserdata/
+**/.DS_Store
+.DS_Store

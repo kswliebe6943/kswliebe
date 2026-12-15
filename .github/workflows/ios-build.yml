@@ -1,0 +1,72 @@
+name: iOS Build
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "ios/**"
+      - ".github/workflows/ios-build.yml"
+
+jobs:
+  build:
+    runs-on: macos-15
+    permissions:
+      contents: read
+      actions: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Build archive (unsigned)
+        working-directory: ios
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          set -o pipefail
+          mkdir -p build
+          xcodebuild \
+            -project ZoomReceipt.xcodeproj \
+            -scheme ZoomReceipt \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination "generic/platform=iOS" \
+            -archivePath "$PWD/build/ZoomReceipt.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            GEMINI_API_KEY="$GEMINI_API_KEY" \
+            clean archive | tee build/xcodebuild.log
+
+      - name: Package unsigned IPA
+        working-directory: ios
+        run: |
+          set -e
+          rm -rf build/Payload
+          mkdir -p build/Payload
+          cp -R build/ZoomReceipt.xcarchive/Products/Applications/ZoomReceipt.app build/Payload/
+          cd build
+          zip -r -y ZoomReceipt-unsigned.ipa Payload
+          ls -lh ZoomReceipt-unsigned.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ZoomReceipt-unsigned-ipa
+          path: ios/build/ZoomReceipt-unsigned.ipa
+          if-no-files-found: error
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xcodebuild-log
+          path: ios/build/xcodebuild.log
+          if-no-files-found: ignore

@@ -1,0 +1,9 @@
+fastapi>=0.115
+uvicorn[standard]>=0.32
+python-multipart>=0.0.12
+google-genai>=1.0
+pydantic>=2.7
+openpyxl>=3.1
+python-dotenv>=1.0
+Pillow>=10.0
+pywin32>=306; sys_platform == "win32"
