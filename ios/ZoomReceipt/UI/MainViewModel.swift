@@ -601,15 +601,6 @@ final class MainViewModel: ObservableObject {
                 totalAmount: all.reduce(0) { $0 + $1.amount },
                 messages: saveErrorMessage.map { [$0] } ?? []
             )
-                failedCount: saved == nil ? 1 : 0,
-                fileName: saved?.name,
-                filePath: saved?.path,
-                writtenDate: ReceiptFormat.writtenDate(now),
-                period: ReceiptFormat.periodText(entries: all, today: now),
-                totalCount: all.count,
-                totalAmount: all.reduce(0) { $0 + $1.amount },
-                messages: saveErrorMessage.map { [$0] } ?? []
-            )
             moveTo(Spot(tab: .scan, page: .result))
         }
     }
