@@ -573,18 +573,9 @@ final class MainViewModel: ObservableObject {
             }
 
             let all = store.append(newEntries)
-            entries = all
-            for key in keys {
-                setItem(key) { item in
-                    var copy = item
-                    copy.save = .saved
-                    return copy
-                }
-            }
-
-            progress = "엑셀 파일을 쓰는 중"
+            progress = "엑셀 파일을 여는 중"
             var saved: SavedFile? = nil
-            var error: String? = nil
+            var saveErrorMessage: String? = nil
             let name = employeeName
             do {
                 saved = try await Task.detached(priority: .userInitiated) {
@@ -601,6 +592,15 @@ final class MainViewModel: ObservableObject {
 
             summary = SaveSummary(
                 savedCount: targets.count,
+                failedCount: saved == nil ? 1 : 0,
+                fileName: saved?.name,
+                filePath: saved?.path,
+                writtenDate: ReceiptFormat.writtenDate(now),
+                period: ReceiptFormat.periodText(entries: all, today: now),
+                totalCount: all.count,
+                totalAmount: all.reduce(0) { $0 + $1.amount },
+                messages: saveErrorMessage.map { [$0] } ?? []
+            )
                 failedCount: saved == nil ? 1 : 0,
                 fileName: saved?.name,
                 filePath: saved?.path,
