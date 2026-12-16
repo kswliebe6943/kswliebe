@@ -32,6 +32,8 @@ struct PrimaryButton: View {
     var contentColor: Color? = nil
     var enabled: Bool = true
     var verticalPadding: CGFloat = 14
+    var isLoading: Bool = false
+    var loadingTitle: String? = nil
     let action: () -> Void
 
     @Environment(\.palette) private var p
@@ -41,14 +43,24 @@ struct PrimaryButton: View {
         let fg = contentColor ?? p.onEmerald
         Button(action: action) {
             HStack(spacing: 8) {
-                if let systemImage {
-                    Image(systemName: systemImage)
-                        .font(.system(size: 16, weight: .semibold))
+                if isLoading {
+                    ProgressView()
+                        .progressViewStyle(.circular)
+                        .tint(fg)
+                    Text(loadingTitle ?? title)
+                        .font(.system(size: 15, weight: .semibold))
+                        .lineLimit(2)
+                        .multilineTextAlignment(.center)
+                } else {
+                    if let systemImage {
+                        Image(systemName: systemImage)
+                            .font(.system(size: 16, weight: .semibold))
+                    }
+                    Text(title)
+                        .font(.system(size: 15, weight: .semibold))
+                        .lineLimit(2)
+                        .multilineTextAlignment(.center)
                 }
-                Text(title)
-                    .font(.system(size: 15, weight: .semibold))
-                    .lineLimit(2)
-                    .multilineTextAlignment(.center)
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, verticalPadding)
@@ -58,7 +70,7 @@ struct PrimaryButton: View {
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .buttonStyle(PressButtonStyle())
-        .disabled(!enabled)
+        .disabled(!enabled || isLoading)
     }
 }
 
@@ -141,6 +153,21 @@ extension View {
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .stroke(border, lineWidth: 1)
+            )
+    }
+
+    /// 목업 카드 모양. 모서리 14, 안쪽 여백 14, 1pt 테두리.
+    func panelStyle(background: Color, border: Color) -> some View {
+        self
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(background)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .stroke(border, lineWidth: 1)
             )
     }

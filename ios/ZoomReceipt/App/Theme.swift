@@ -66,6 +66,8 @@ struct Palette {
     var surfaceHigh: Color { pick(0x1B2740, 0xF1F5F9) }
     /// 보조 글자 (시스템 느낌)
     var onSurfaceVariant: Color { pick(0x9FB0C7, 0x475569) }
+    /// 영수증 카드 최신 항목 강조 테두리
+    var receiptHighlight: Color { pick(0x60A5FA, 0x2563EB) }
 }
 
 private struct PaletteKey: EnvironmentKey {

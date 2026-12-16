@@ -136,6 +136,14 @@ data class SaveSummary(
     val messages: List<String> = emptyList(),
 )
 
+/** 마지막 엑셀 생성·갱신 결과. 최종내역 화면의 상태 안내에 쓴다. */
+data class ExcelExportResult(
+    val success: Boolean,
+    val message: String,
+    val timeLabel: String,
+    val path: String? = null,
+)
+
 /** 사진을 차례로 읽는 중인 상태 */
 data class Analyzing(val done: Int, val total: Int, val label: String)
 
@@ -204,6 +212,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Download 폴더에 있는 마지막 xlsx */
     var outputFile by mutableStateOf<SavedFile?>(null)
+        private set
+
+    /** 엑셀 파일을 만드는 중인지 */
+    var isCreatingExcel by mutableStateOf(false)
+        private set
+
+    /** 마지막 엑셀 생성·갱신 결과 */
+    var lastExcelExport by mutableStateOf<ExcelExportResult?>(null)
         private set
 
     val apiReady: Boolean = GeminiReceipt.keyReady
@@ -594,7 +610,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * 같은 이름이면 덮어쓰고, 날짜가 다른 옛 파일은 지운다.
      */
     fun exportAll() {
-        if (busy || analyzing != null) return
+        if (busy || isCreatingExcel || analyzing != null) return
         if (entries.isEmpty()) {
             message = "먼저 저장한 내역이 있어야 엑셀을 만들 수 있습니다."
             return
@@ -605,6 +621,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
 
         busy = true
+        isCreatingExcel = true
         progress = "Download 폴더에 엑셀 파일을 쓰는 중"
         viewModelScope.launch {
             val all = entries
@@ -620,8 +637,31 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 error = "엑셀 파일을 만들지 못했다: ${e.message ?: "알 수 없는 오류"}"
             }
+            val doneAt = System.currentTimeMillis()
+            val timeLabel = java.time.Instant.ofEpochMilli(doneAt)
+                .atZone(java.time.ZoneId.systemDefault())
+                .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
             progress = null
             busy = false
+            isCreatingExcel = false
+
+            if (saved != null) {
+                lastExcelExport = ExcelExportResult(
+                    success = true,
+                    message = "엑셀 파일이 생성되었습니다.",
+                    timeLabel = timeLabel,
+                    path = saved.path,
+                )
+                message = "엑셀 파일이 생성되었습니다.\n${saved.path}"
+            } else {
+                val failureMessage = error ?: "엑셀 파일을 만들지 못했다."
+                lastExcelExport = ExcelExportResult(
+                    success = false,
+                    message = failureMessage,
+                    timeLabel = timeLabel,
+                )
+                message = failureMessage
+            }
 
             summary = SaveSummary(
                 savedCount = if (saved == null) 0 else all.size,
@@ -634,7 +674,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 totalAmount = all.sumOf { it.amount },
                 messages = listOfNotNull(error),
             )
-            if (error != null) message = error
         }
     }
 

@@ -27,30 +27,40 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -65,8 +75,6 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -78,26 +86,35 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import com.zoomtech.receipt.R
 import com.zoomtech.receipt.data.ReceiptFormat
 import kotlinx.coroutines.launch
 
@@ -106,6 +123,8 @@ private const val MAX_PICK = 15
 
 /** 둥근 카드 모서리 */
 private val CardShape = RoundedCornerShape(20.dp)
+
+private val PanelShape = RoundedCornerShape(14.dp)
 
 private val FieldShape = RoundedCornerShape(12.dp)
 
@@ -128,6 +147,14 @@ fun ReceiptScreen(vm: MainViewModel) {
         if (message != null) {
             snackbar.showSnackbar(message)
             vm.clearMessage()
+        }
+    }
+
+    // 엑셀 생성·갱신이 끝나면 Toast 로도 결과를 알린다.
+    val exportResult = vm.lastExcelExport
+    LaunchedEffect(exportResult) {
+        if (exportResult != null) {
+            Toast.makeText(context, exportResult.message, Toast.LENGTH_LONG).show()
         }
     }
 
@@ -155,15 +182,21 @@ fun ReceiptScreen(vm: MainViewModel) {
     }
     val pickMany: () -> Unit = { pick(multiLauncher) }
 
-    // 기기 뒤로가기 버튼과 화면 안 뒤로가기 버튼은 같은 선택지다.
-    // 갈 곳이 없을 때만 기기 뒤로가기가 앱을 닫는다.
-    BackHandler(enabled = vm.canGoBack) { vm.goBack() }
+    // 뒤로가기는 하위 화면에서만 동작한다. 저장하지 않은 입력이 있으면 먼저 확인한다.
+    val subScreen = vm.tab == Tab.Scan && vm.page != Page.Home
+    val hasUnsavedInput = vm.items.any { it.save !is ItemSave.Saved }
+    var confirmLeave by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val leave: (() -> Unit) -> Unit = { action ->
+        if (subScreen && hasUnsavedInput) confirmLeave = action else action()
+    }
+    val requestBack: () -> Unit = { if (vm.canGoBack) leave { vm.goBack() } }
+    BackHandler(enabled = subScreen) { requestBack() }
 
     val inputEnabled = !vm.busy && vm.analyzing == null
 
     Scaffold(
         containerColor = AppPalette.Background,
-        topBar = { AppTopBar(vm) },
+        topBar = { AppHeader(vm, onBack = requestBack, onForward = vm::goForward) },
         bottomBar = {
             Column {
                 if (vm.tab == Tab.Scan) {
@@ -194,66 +227,342 @@ fun ReceiptScreen(vm: MainViewModel) {
                         }
                     }
                 }
-                BottomTabBar(current = vm.tab, onSelect = vm::selectTab)
+                BottomTabBar(
+                    current = vm.tab,
+                    onSelect = { next ->
+                        if (next != vm.tab) leave { vm.selectTab(next) } else vm.selectTab(next)
+                    },
+                )
             }
         },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { innerPadding ->
-        LazyColumn(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             when (vm.tab) {
                 Tab.Scan -> when (vm.page) {
-                    Page.Home -> {
-                        if (!vm.apiReady) item { ApiKeyWarningCard() }
-                        vm.failure?.let { message -> item { NoticeCard(message) } }
-                        vm.notice?.let { message -> item { PhotoNoticeCard(message, vm::dismissNotice) } }
-                        item { PhotoCard(onCamera = takePhoto, onPick = pickMany, enabled = inputEnabled) }
-                        vm.analyzing?.let { state -> item { AnalyzingCard(state) } }
-                        if (vm.draftCount > 0 && vm.analyzing == null) {
-                            item { DraftCard(vm.draftCount, vm::openReview) }
-                        }
-                    }
+                    Page.Home -> HomeContent(
+                        vm = vm,
+                        onCamera = takePhoto,
+                        onPick = pickMany,
+                        inputEnabled = inputEnabled,
+                    )
 
-                    Page.Review -> {
-                        vm.notice?.let { message -> item { PhotoNoticeCard(message, vm::dismissNotice) } }
-                        item { ReviewHeaderCard(vm) }
-                        items(vm.items, key = { it.key }) { item ->
-                            ItemCard(
-                                vm = vm,
-                                item = item,
-                                onSaveOne = { saveWithPermission { vm.saveOne(item.key) } },
-                            )
-                        }
-                        item { SaveAllCard(vm, onSaveAll = { saveWithPermission { vm.saveAll() } }) }
-                    }
-
-                    Page.Result -> {
-                        vm.summary?.let { summary ->
-                            item { ResultCard(summary) }
-                            item {
-                                ResultActions(
-                                    onOpen = vm::openOutput,
-                                    onNew = vm::startOver,
-                                    onBack = vm::goBack,
-                                )
-                            }
-                        }
-                    }
+                    Page.Review -> ReviewContent(vm, saveWithPermission)
+                    Page.Result -> ResultContent(vm, onNew = { leave { vm.startOver() } })
                 }
 
-                Tab.History -> {
-                    historyItems(vm)
-                }
+                Tab.History -> HistoryContent(vm)
+                Tab.Final -> FinalContent(vm)
+            }
+        }
+    }
 
-                Tab.Final -> {
-                    finalItems(vm)
+    confirmLeave?.let { action ->
+        AlertDialog(
+            onDismissRequest = { confirmLeave = null },
+            title = { Text("저장하지 않은 입력이 있습니다") },
+            text = { Text("저장하지 않고 나가시겠습니까?") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmLeave = null
+                        action()
+                    },
+                ) {
+                    Text("나가기", color = AppPalette.Mint)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmLeave = null }) {
+                    Text("취소", color = AppPalette.TextSecondary)
+                }
+            },
+        )
+    }
+}
+
+/**
+ * 화면을 채우는 세로 스크롤 영역.
+ * 내용이 짧으면 최소 높이를 화면 높이로 잡아 남는 공간을 weight 요소가 채운다.
+ * 내용이 길면 그대로 스크롤된다.
+ */
+@Composable
+private fun FillingColumn(
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val viewportHeight = maxHeight
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .heightIn(min = viewportHeight)
+                .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            content = content,
+        )
+    }
+}
+
+/**
+ * 카드 안을 화면 높이에 맞춰 채우는 세로 스크롤 영역.
+ * 내용이 짧으면 카드 높이만큼 늘어나 weight 요소가 남는 공간을 채운다.
+ */
+@Composable
+private fun FillingCardColumn(
+    modifier: Modifier = Modifier,
+    contentPadding: PaddingValues = PaddingValues(20.dp),
+    verticalArrangement: Arrangement.Vertical = Arrangement.spacedBy(12.dp),
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    BoxWithConstraints(modifier = modifier) {
+        val viewportHeight = maxHeight
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .heightIn(min = viewportHeight)
+                .padding(contentPadding),
+            verticalArrangement = verticalArrangement,
+            content = content,
+        )
+    }
+}
+
+@Composable
+private fun HomeContent(
+    vm: MainViewModel,
+    onCamera: () -> Unit,
+    onPick: () -> Unit,
+    inputEnabled: Boolean,
+) {
+    // 사진 넣기 카드는 내용 높이에 맞춘다.
+    FillingColumn {
+        if (!vm.apiReady) ApiKeyWarningCard()
+        vm.failure?.let { NoticeCard(it) }
+        vm.notice?.let { PhotoNoticeCard(it, vm::dismissNotice) }
+        PhotoCard(
+            onCamera = onCamera,
+            onPick = onPick,
+            enabled = inputEnabled,
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+        )
+        vm.analyzing?.let { state -> AnalyzingCard(state) }
+        if (vm.draftCount > 0 && vm.analyzing == null) {
+            DraftCard(vm.draftCount, vm::openReview)
+        }
+        SettlementStatusCard(vm)
+    }
+}
+
+@Composable
+private fun ReviewContent(vm: MainViewModel, saveWithPermission: (() -> Unit) -> Unit) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            vm.notice?.let { message -> item { PhotoNoticeCard(message, vm::dismissNotice) } }
+            item { ReviewHeaderCard(vm) }
+            items(vm.items, key = { it.key }) { item ->
+                ItemCard(
+                    vm = vm,
+                    item = item,
+                    onSaveOne = { saveWithPermission { vm.saveOne(item.key) } },
+                )
+            }
+        }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+        ) {
+            SaveAllCard(vm, onSaveAll = { saveWithPermission { vm.saveAll() } })
+        }
+    }
+}
+
+@Composable
+private fun ResultContent(vm: MainViewModel, onNew: () -> Unit) {
+    val summary = vm.summary ?: return
+    FillingColumn {
+        ResultCard(summary)
+        Spacer(Modifier.weight(1f))
+        ResultActions(
+            onOpen = vm::openOutput,
+            onNew = onNew,
+            onBack = vm::goBack,
+        )
+    }
+}
+
+@Composable
+private fun HistoryContent(vm: MainViewModel) {
+    val duplicateGroups = vm.entries
+        .filter { it.contentKey() != null }
+        .groupBy { it.contentKey() ?: "" }
+        .values
+        .filter { it.size > 1 }
+    val onAddReceipt = { vm.selectTab(Tab.Scan) }
+    if (vm.entries.isEmpty()) {
+        FillingColumn {
+            EmployeeNameCard(vm, modifier = Modifier.fillMaxWidth())
+            vm.notice?.let { PhotoNoticeCard(it, vm::dismissNotice) }
+            if (vm.duplicateCount > 0) {
+                DuplicateDraftCard(vm.duplicateCount, vm::openReviewFromHistory)
+            }
+            EmptyHistoryCard(onAdd = onAddReceipt, modifier = Modifier.fillMaxWidth().weight(1f))
+        }
+        return
+    }
+    Column(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            item { EmployeeNameCard(vm, modifier = Modifier.fillMaxWidth()) }
+            vm.notice?.let { message ->
+                item { PhotoNoticeCard(message, vm::dismissNotice) }
+            }
+            if (vm.duplicateCount > 0) {
+                item { DuplicateDraftCard(vm.duplicateCount, vm::openReviewFromHistory) }
+            }
+            if (duplicateGroups.isNotEmpty()) {
+                item { SavedDuplicateCard(duplicateGroups) }
+            }
+            item { SavedEntriesCard(vm, modifier = Modifier.fillMaxWidth()) }
+            item {
+                Text(
+                    "상세 내역 (${vm.entries.size}건)",
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontSize = 15.sp,
+                        lineHeight = 20.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                    color = AppPalette.TextPrimary,
+                    modifier = Modifier.padding(start = 2.dp, top = 2.dp),
+                )
+            }
+            itemsIndexed(vm.entries.reversed()) { index, entry ->
+                HistoryEntryCard(
+                    entry = entry,
+                    number = vm.entries.size - index,
+                    highlight = index == 0,
+                )
+            }
+        }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 12.dp),
+        ) {
+            PressButton(
+                onClick = onAddReceipt,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(46.dp),
+            ) {
+                Icon(AppIcons.Scan, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("영수증 추가", style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun FinalContent(vm: MainViewModel) {
+    val saveWithPermission = rememberStorageGate()
+    FillingColumn {
+        FinalSummaryCard(vm, modifier = Modifier.fillMaxWidth())
+        FinalStatusCard(vm)
+        Spacer(Modifier.weight(1f))
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            vm.lastExcelExport?.let {
+                ExcelExportBanner(it, modifier = Modifier.fillMaxWidth())
+            }
+            PressButton(
+                onClick = { saveWithPermission { vm.exportAll() } },
+                enabled = !vm.busy && !vm.isCreatingExcel && vm.entries.isNotEmpty() && vm.canSave,
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(58.dp),
+            ) {
+                if (vm.isCreatingExcel) {
+                    CircularProgressIndicator(
+                        color = LocalContentColor.current,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "엑셀 만드는 중...",
+                        style = MaterialTheme.typography.labelLarge.copy(fontSize = 15.sp),
+                    )
+                } else {
+                    Icon(AppIcons.Save, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "엑셀 파일 만들기 · 갱신",
+                        style = MaterialTheme.typography.labelLarge.copy(fontSize = 15.sp),
+                    )
                 }
             }
+            PressButton(
+                onClick = vm::shareOutput,
+                enabled = !vm.busy && vm.entries.isNotEmpty() && vm.canSave,
+                container = AppPalette.Share,
+                contentColor = AppPalette.OnShare,
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(58.dp),
+            ) {
+                Icon(AppIcons.Share, contentDescription = null, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("엑셀 파일 공유", style = MaterialTheme.typography.labelLarge.copy(fontSize = 15.sp))
+            }
+            PressOutlinedButton(
+                onClick = vm::openOutput,
+                accent = AppPalette.TextSecondary,
+                contentColor = AppPalette.TextPrimary,
+                container = AppPalette.SurfaceCard,
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(58.dp),
+            ) {
+                Icon(
+                    AppIcons.Open,
+                    contentDescription = null,
+                    tint = AppPalette.Mint,
+                    modifier = Modifier.size(20.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text("저장한 엑셀 열기", style = MaterialTheme.typography.labelLarge.copy(fontSize = 15.sp))
+            }
+            Text(
+                "공유를 누르면 최신 엑셀을 다시 만든 뒤 카카오톡·문자·메일 등으로 공유합니다.",
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, lineHeight = 16.sp),
+                color = AppPalette.TextSecondary,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
     }
 }
@@ -374,6 +683,7 @@ private fun PressOutlinedButton(
     enabled: Boolean = true,
     accent: Color = AppPalette.Mint,
     contentColor: Color = AppPalette.TextPrimary,
+    container: Color = Color.Transparent,
     contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
     content: @Composable RowScope.() -> Unit,
 ) {
@@ -386,7 +696,7 @@ private fun PressOutlinedButton(
         label = "pressScale",
     )
     val tint by animateColorAsState(
-        targetValue = if (pressed && enabled) accent.copy(alpha = 0.16f) else Color.Transparent,
+        targetValue = if (pressed && enabled) accent.copy(alpha = 0.16f) else container,
         label = "pressTint",
     )
     LaunchedEffect(pressed) {
@@ -430,6 +740,7 @@ private fun PressOutlinedButton(
 private fun PressIconButton(
     onClick: () -> Unit,
     enabled: Boolean = true,
+    modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
     val source = remember { MutableInteractionSource() }
@@ -447,7 +758,7 @@ private fun PressIconButton(
         onClick = onClick,
         enabled = enabled,
         interactionSource = source,
-        modifier = Modifier.graphicsLayer {
+        modifier = modifier.graphicsLayer {
             scaleX = scale
             scaleY = scale
         },
@@ -497,57 +808,109 @@ private fun Modifier.cardPress(): Modifier {
 
 // ---------------------------------------------------------------- 상단 바
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AppTopBar(vm: MainViewModel) {
-    TopAppBar(
-        title = {
-            Column {
-                Text(
-                    "지출 정산",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = AppPalette.TextPrimary,
-                )
-                Text(
-                    screenLabel(vm),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = AppPalette.Mint,
-                )
+private fun AppHeader(vm: MainViewModel, onBack: () -> Unit, onForward: () -> Unit) {
+    Surface(color = AppPalette.BottomBar, shadowElevation = 10.dp) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding(),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = listOf(
+                                AppPalette.Emerald.copy(alpha = 0.28f),
+                                AppPalette.SurfaceSummary,
+                                AppPalette.BottomBar,
+                            ),
+                        ),
+                    )
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(11.dp),
+                    color = Color.White,
+                    border = BorderStroke(1.dp, AppPalette.CardBorder),
+                ) {
+                    Image(
+                        painter = painterResource(R.drawable.zoomtech_first_logo_original),
+                        contentDescription = "ZOOMTECH 로고",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                            .height(48.dp)
+                            .width(120.dp),
+                    )
+                }
+                Spacer(Modifier.width(9.dp))
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(1.dp),
+                ) {
+                    Text(
+                        "지출 정산",
+                        style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp, lineHeight = 19.sp),
+                        color = AppPalette.TextPrimary,
+                        maxLines = 1,
+                    )
+                    Text(
+                        screenLabel(vm),
+                        style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp, lineHeight = 14.sp),
+                        color = AppPalette.Mint,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(0.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    PressIconButton(
+                        onClick = onBack,
+                        enabled = vm.canGoBack,
+                        modifier = Modifier.size(34.dp),
+                    ) {
+                        Icon(
+                            AppIcons.Back,
+                            contentDescription = "뒤로 가기",
+                            tint = if (vm.canGoBack) AppPalette.TextPrimary
+                            else MaterialTheme.colorScheme.outline,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                    PressIconButton(
+                        onClick = onForward,
+                        enabled = vm.canGoForward,
+                        modifier = Modifier.size(34.dp),
+                    ) {
+                        Icon(
+                            AppIcons.Forward,
+                            contentDescription = "앞으로 가기",
+                            tint = if (vm.canGoForward) AppPalette.TextPrimary
+                            else MaterialTheme.colorScheme.outline,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                    PressIconButton(
+                        onClick = vm::toggleTheme,
+                        modifier = Modifier.size(34.dp),
+                    ) {
+                        Icon(
+                            if (vm.darkTheme) AppIcons.Sun else AppIcons.Moon,
+                            contentDescription = if (vm.darkTheme) "화이트 모드로 바꾸기" else "다크 모드로 바꾸기",
+                            tint = AppPalette.Mint,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                }
             }
-        },
-        navigationIcon = {
-            PressIconButton(onClick = vm::goBack, enabled = vm.canGoBack) {
-                Icon(
-                    AppIcons.Back,
-                    contentDescription = "뒤로 가기",
-                    tint = if (vm.canGoBack) AppPalette.TextPrimary
-                    else MaterialTheme.colorScheme.outline,
-                )
-            }
-        },
-        actions = {
-            PressIconButton(onClick = vm::toggleTheme) {
-                Icon(
-                    if (vm.darkTheme) AppIcons.Sun else AppIcons.Moon,
-                    contentDescription = if (vm.darkTheme) "화이트 모드로 바꾸기" else "다크 모드로 바꾸기",
-                    tint = AppPalette.Mint,
-                )
-            }
-            PressIconButton(onClick = vm::goForward, enabled = vm.canGoForward) {
-                Icon(
-                    AppIcons.Forward,
-                    contentDescription = "앞으로 가기",
-                    tint = if (vm.canGoForward) AppPalette.TextPrimary
-                    else MaterialTheme.colorScheme.outline,
-                )
-            }
-            Spacer(Modifier.width(4.dp))
-        },
-        colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = AppPalette.Background,
-            titleContentColor = AppPalette.TextPrimary,
-        ),
-    )
+            HorizontalDivider(color = AppPalette.CardBorder)
+        }
+    }
 }
 
 /** 화면 아래에 고정되는 액션 바. 핵심 버튼이 엄지 닿는 곳에 온다. */
@@ -685,72 +1048,85 @@ private fun BottomTabItem(
 
 // ---------------------------------------------------------------- 내역조회 탭
 
-/** 내역조회 탭 내용: 직원명, 화면 이동, 중복 경고, 저장된 내역 목록 */
-private fun LazyListScope.historyItems(vm: MainViewModel) {
-    item { EmployeeNameCard(vm) }
-    vm.notice?.let { message -> item { PhotoNoticeCard(message, vm::dismissNotice) } }
-    if (vm.duplicateCount > 0) {
-        item { DuplicateDraftCard(vm.duplicateCount, vm::openReviewFromHistory) }
-    }
-    val duplicateGroups = vm.entries
-        .filter { it.contentKey() != null }
-        .groupBy { it.contentKey() ?: "" }
-        .values
-        .filter { it.size > 1 }
-    if (duplicateGroups.isNotEmpty()) {
-        item { SavedDuplicateCard(duplicateGroups) }
-    }
-    if (vm.entries.isEmpty()) {
-        item { EmptyHistoryCard() }
-    } else {
-        item { SavedEntriesCard(vm) }
-    }
-}
-
-/** 최종내역 탭 내용: 누적 요약, 엑셀 생성·갱신, 엑셀 열기 */
-private fun LazyListScope.finalItems(vm: MainViewModel) {
-    item { FinalSummaryCard(vm) }
-    vm.summary?.let { summary -> item { ResultCard(summary) } }
-}
-
 @Composable
-private fun EmployeeNameCard(vm: MainViewModel) {
+private fun EmployeeNameCard(vm: MainViewModel, modifier: Modifier = Modifier) {
     Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .cardPress(),
-        shape = CardShape,
+        modifier = modifier,
+        shape = PanelShape,
         colors = CardDefaults.cardColors(containerColor = AppPalette.SurfaceCard),
         border = BorderStroke(1.dp, AppPalette.CardBorder),
     ) {
-        Column(
-            modifier = Modifier.padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
+            Column(
+                modifier = Modifier.width(82.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Box {
+                    if (vm.employeeName.isBlank()) {
+                        Text(
+                            "이름",
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontSize = 18.sp,
+                                lineHeight = 22.sp,
+                                fontWeight = FontWeight.Bold,
+                            ),
+                            color = AppPalette.TextSecondary.copy(alpha = 0.55f),
+                            maxLines = 1,
+                        )
+                    }
+                    BasicTextField(
+                        value = vm.employeeName,
+                        onValueChange = vm::updateEmployeeName,
+                        textStyle = MaterialTheme.typography.titleMedium.copy(
+                            fontSize = 18.sp,
+                            lineHeight = 22.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = AppPalette.TextPrimary,
+                        ),
+                        singleLine = true,
+                        cursorBrush = SolidColor(AppPalette.Mint),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                Text(
+                    "직원명",
+                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp, lineHeight = 14.sp),
+                    color = AppPalette.TextSecondary,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .padding(horizontal = 10.dp)
+                    .width(1.dp)
+                    .height(38.dp)
+                    .background(AppPalette.CardBorder),
+            )
+            Icon(
+                AppIcons.Excel,
+                contentDescription = null,
+                tint = AppPalette.Mint,
+                modifier = Modifier.size(16.dp),
+            )
+            Spacer(Modifier.width(6.dp))
             Text(
-                "내 이름 (직원명)",
-                style = MaterialTheme.typography.titleMedium,
-                color = AppPalette.TextPrimary,
+                vm.nextFileName,
+                style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp, lineHeight = 16.sp),
+                color = AppPalette.Mint,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
             )
-            OutlinedTextField(
-                value = vm.employeeName,
-                onValueChange = vm::updateEmployeeName,
-                label = { Text("직원명") },
-                placeholder = { Text("예: 홍길동") },
-                supportingText = { Text("파일 이름에 들어가고 다음 실행에도 남습니다.") },
-                singleLine = true,
-                shape = FieldShape,
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = AppPalette.SurfaceCard,
-                    unfocusedContainerColor = AppPalette.SurfaceCard,
-                    focusedTextColor = AppPalette.TextPrimary,
-                    unfocusedTextColor = AppPalette.TextPrimary,
-                    focusedBorderColor = AppPalette.Emerald,
-                    unfocusedBorderColor = AppPalette.CardBorder,
-                ),
-                modifier = Modifier.fillMaxWidth(),
+            Spacer(Modifier.width(6.dp))
+            Tag(
+                text = if (vm.entries.isNotEmpty()) "저장 완료" else "준비 중",
+                container = AppPalette.Emerald.copy(alpha = 0.18f),
+                content = AppPalette.Mint,
             )
-            InfoBlock("파일 이름", vm.nextFileName, mono = true)
         }
     }
 }
@@ -846,9 +1222,9 @@ private fun SavedDuplicateCard(groups: List<List<com.zoomtech.receipt.data.Entry
 }
 
 @Composable
-private fun EmptyHistoryCard() {
+private fun EmptyHistoryCard(onAdd: () -> Unit, modifier: Modifier = Modifier) {
     Card(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .cardPress(),
         shape = CardShape,
@@ -856,19 +1232,60 @@ private fun EmptyHistoryCard() {
         border = BorderStroke(1.dp, AppPalette.CardBorder),
     ) {
         Column(
-            modifier = Modifier.padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(20.dp),
         ) {
-            Text(
-                "저장된 내역이 없습니다",
-                style = MaterialTheme.typography.titleMedium,
-                color = AppPalette.TextPrimary,
-            )
-            Text(
-                "스캔 탭에서 영수증 사진을 넣고 저장하면 여기에 쌓입니다.",
-                style = MaterialTheme.typography.bodySmall,
-                color = AppPalette.TextSecondary,
-            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(56.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(AppPalette.Emerald.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        AppIcons.Receipt,
+                        contentDescription = null,
+                        tint = AppPalette.Mint,
+                        modifier = Modifier.size(28.dp),
+                    )
+                }
+                Spacer(Modifier.height(14.dp))
+                Text(
+                    "저장된 내역이 없습니다",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = AppPalette.TextPrimary,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "스캔 탭에서 영수증 사진을 넣고 저장하면 여기에 쌓입니다.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = AppPalette.TextSecondary,
+                    textAlign = TextAlign.Center,
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            HorizontalDivider(color = AppPalette.CardBorder)
+            Spacer(Modifier.height(10.dp))
+            PressButton(
+                onClick = onAdd,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
+            ) {
+                Icon(AppIcons.Scan, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("영수증 추가", style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp))
+            }
         }
     }
 }
@@ -876,71 +1293,78 @@ private fun EmptyHistoryCard() {
 // ---------------------------------------------------------------- 최종내역 탭
 
 @Composable
-private fun FinalSummaryCard(vm: MainViewModel) {
-    val saveWithPermission = rememberStorageGate()
+private fun FinalSummaryCard(vm: MainViewModel, modifier: Modifier = Modifier) {
     Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .cardPress(),
-        shape = CardShape,
+        modifier = modifier.cardPress(),
+        shape = PanelShape,
         colors = CardDefaults.cardColors(containerColor = AppPalette.SurfaceSummary),
-        border = BorderStroke(1.dp, AppPalette.Emerald.copy(alpha = 0.55f)),
+        border = BorderStroke(1.dp, AppPalette.Emerald.copy(alpha = 0.45f)),
     ) {
         Column(
-            modifier = Modifier.padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(AppPalette.Emerald.copy(alpha = 0.16f)),
+                        .size(30.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(AppPalette.Emerald.copy(alpha = 0.18f)),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         AppIcons.Excel,
                         contentDescription = null,
                         tint = AppPalette.Mint,
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(17.dp),
                     )
                 }
-                Spacer(Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        "누적 지출 요약",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = AppPalette.TextSecondary,
-                    )
-                    Text(
-                        "지금까지 저장한 내역 전체",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = AppPalette.TextSecondary,
-                    )
-                }
+                Spacer(Modifier.width(9.dp))
+                Text(
+                    "누적 지출 요약",
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontSize = 16.sp,
+                        lineHeight = 21.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                    color = AppPalette.TextPrimary,
+                    modifier = Modifier.weight(1f),
+                )
                 Tag(
                     text = "${vm.entries.size}건",
-                    container = AppPalette.Emerald.copy(alpha = 0.18f),
+                    container = AppPalette.Emerald.copy(alpha = 0.20f),
                     content = AppPalette.Mint,
                 )
             }
-
-            MoneyText(
-                amount = vm.totalAmount,
-                style = MaterialTheme.typography.headlineMedium,
+            Text(
+                text = "${"%,d".format(vm.totalAmount)} 원",
+                style = MaterialTheme.typography.headlineMedium.copy(
+                    fontSize = 30.sp,
+                    lineHeight = 36.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFeatureSettings = "tnum",
+                ),
                 color = AppPalette.Mint,
             )
-
-            HorizontalDivider(color = AppPalette.CardBorder)
-
-            InfoBlock("직원명", vm.employeeName.ifBlank { "아직 없음" })
-            InfoBlock("파일 이름", vm.nextFileName, mono = true)
-            InfoBlock(
-                label = if (vm.outputFile != null) "저장된 위치" else "저장할 위치",
-                value = vm.savedPath,
-                mono = true,
+            Text(
+                "지금까지 저장된 내역 전체",
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 17.sp),
+                color = AppPalette.TextSecondary,
             )
-
+            HorizontalDivider(color = AppPalette.CardBorder, modifier = Modifier.padding(vertical = 2.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                InfoRow("직원명", vm.employeeName.ifBlank { "아직 없음" })
+                InfoRow("작성일", vm.writtenDate)
+                InfoRow("기간", vm.period)
+                InfoRow("파일 이름", vm.nextFileName, mono = true)
+                InfoRow(
+                    if (vm.outputFile != null) "저장 위치" else "저장할 위치",
+                    vm.savedPath,
+                    mono = true,
+                )
+            }
             if (!vm.canSave) {
                 Text(
                     "먼저 내역조회 탭에서 내 이름을 넣어 주세요. 이름으로 파일을 만듭니다.",
@@ -965,51 +1389,150 @@ private fun FinalSummaryCard(vm: MainViewModel) {
                         .clip(RoundedCornerShape(2.dp)),
                 )
             }
+        }
+    }
+}
 
-            PressButton(
-                onClick = { saveWithPermission { vm.exportAll() } },
-                enabled = !vm.busy && vm.entries.isNotEmpty() && vm.canSave,
-                modifier = Modifier.fillMaxWidth(),
+@Composable
+private fun ExcelExportBanner(result: ExcelExportResult, modifier: Modifier = Modifier) {
+    val accent = if (result.success) AppPalette.Emerald else MaterialTheme.colorScheme.error
+    Card(
+        modifier = modifier,
+        shape = PanelShape,
+        colors = CardDefaults.cardColors(containerColor = accent.copy(alpha = 0.12f)),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 13.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                if (result.success) AppIcons.Check else AppIcons.Warning,
+                contentDescription = null,
+                tint = if (result.success) AppPalette.Mint else MaterialTheme.colorScheme.error,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(Modifier.width(9.dp))
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                Icon(AppIcons.Save, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("엑셀 파일 만들기 · 갱신")
+                Text(
+                    if (result.success) "방금 생성됨 · ${result.timeLabel}" else "생성 실패 · ${result.timeLabel}",
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                    color = if (result.success) AppPalette.Mint else MaterialTheme.colorScheme.error,
+                )
+                Text(
+                    result.path ?: result.message,
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, lineHeight = 16.sp),
+                    color = AppPalette.TextSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
+        }
+    }
+}
 
-            PressButton(
-                onClick = vm::shareOutput,
-                enabled = !vm.busy && vm.entries.isNotEmpty() && vm.canSave,
-                container = AppPalette.Share,
-                contentColor = AppPalette.OnShare,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Icon(AppIcons.Share, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("엑셀 파일 공유")
-            }
-
-            PressOutlinedButton(
-                onClick = vm::openOutput,
-                contentColor = AppPalette.TextPrimary,
-                contentPadding = PaddingValues(vertical = 12.dp),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
+@Composable
+private fun FinalStatusCard(vm: MainViewModel) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = PanelShape,
+        colors = CardDefaults.cardColors(containerColor = AppPalette.SurfaceCard),
+        border = BorderStroke(1.dp, AppPalette.CardBorder),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                "내역 검증 및 상태",
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontSize = 15.sp,
+                    lineHeight = 20.sp,
+                    fontWeight = FontWeight.SemiBold,
+                ),
+                color = AppPalette.TextPrimary,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
-                    AppIcons.Open,
+                    AppIcons.Check,
                     contentDescription = null,
                     tint = AppPalette.Mint,
-                    modifier = Modifier.size(18.dp),
+                    modifier = Modifier.size(16.dp),
                 )
                 Spacer(Modifier.width(8.dp))
-                Text("저장한 엑셀 열기")
+                Text(
+                    "영수증 스캔 완료 (${vm.entries.size}건)",
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                    color = AppPalette.TextPrimary,
+                    modifier = Modifier.weight(1f),
+                )
+                MoneyText(
+                    amount = vm.totalAmount,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                    color = AppPalette.TextPrimary,
+                )
             }
-
-            Text(
-                "공유를 누르면 최신 엑셀을 다시 만든 뒤 카카오톡·문자·메일·드라이브 같은 공유 앱 목록을 엽니다.",
-                style = MaterialTheme.typography.bodySmall,
-                color = AppPalette.TextSecondary,
-            )
+            if (vm.entries.isNotEmpty()) {
+                Column(
+                    modifier = Modifier.padding(start = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    vm.entries.take(3).forEach { entry ->
+                        Text(
+                            "${entry.date} ${entry.item.ifBlank { entry.vendor }} (${"%,d".format(entry.amount)}원)",
+                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 17.sp),
+                            color = AppPalette.TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (vm.entries.size > 3) {
+                        Text(
+                            "외 ${vm.entries.size - 3}건",
+                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 17.sp),
+                            color = AppPalette.TextSecondary,
+                        )
+                    }
+                }
+            }
+            StatusCheckRow("엑셀 서식 데이터 매핑 완료")
+            StatusCheckRow("내보내기 준비 완료")
         }
+    }
+}
+
+@Composable
+private fun StatusCheckRow(text: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(
+            AppIcons.Check,
+            contentDescription = null,
+            tint = AppPalette.Mint,
+            modifier = Modifier.size(16.dp),
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text,
+            style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, lineHeight = 18.sp),
+            color = AppPalette.TextPrimary,
+        )
     }
 }
 
@@ -1127,75 +1650,366 @@ private fun PhotoCard(
     onCamera: () -> Unit,
     onPick: () -> Unit,
     enabled: Boolean,
+    modifier: Modifier = Modifier,
 ) {
-    // 화면 높이에 맞춰 버튼을 크게 키운다.
-    val screenHeight = LocalConfiguration.current.screenHeightDp.dp
-    val buttonHeight = (screenHeight * 0.11f).coerceIn(76.dp, 120.dp)
-    val iconSize = (screenHeight.value * 0.032f).dp.coerceIn(24.dp, 34.dp)
-
     Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = CardShape,
+        modifier = modifier.fillMaxWidth(),
+        shape = PanelShape,
         colors = CardDefaults.cardColors(containerColor = AppPalette.SurfaceCard),
         border = BorderStroke(1.dp, AppPalette.CardBorder),
     ) {
         Column(
-            modifier = Modifier.padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
         ) {
-            Text(
-                "영수증 사진 넣기",
-                style = MaterialTheme.typography.titleMedium,
-                color = AppPalette.TextPrimary,
-            )
-            Text(
-                "인쇄된 글자와 볼펜 메모가 같이 보이게 찍어 주세요. 사진은 한 장씩 차례로 읽습니다.",
-                style = MaterialTheme.typography.bodySmall,
-                color = AppPalette.TextSecondary,
-            )
-            PressButton(
-                onClick = onCamera,
-                enabled = enabled,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(buttonHeight),
-                contentPadding = PaddingValues(horizontal = 20.dp),
-            ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
                     AppIcons.Camera,
                     contentDescription = null,
-                    modifier = Modifier.size(iconSize),
+                    tint = AppPalette.Mint,
+                    modifier = Modifier.size(19.dp),
                 )
-                Spacer(Modifier.width(10.dp))
+                Spacer(Modifier.width(8.dp))
                 Text(
-                    "영수증 스캔",
-                    style = MaterialTheme.typography.titleMedium,
+                    "영수증 사진 넣기",
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontSize = 15.sp,
+                        lineHeight = 20.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                    color = AppPalette.TextPrimary,
                 )
             }
-            PressOutlinedButton(
-                onClick = onPick,
+            Spacer(Modifier.height(5.dp))
+            Text(
+                "인쇄된 글자와 볼펜 메모가 같이 보이게 찍어 주세요.\n" +
+                    "사진은 한 장씩 차례로 읽으며, 고르기는 한 번에 ${MAX_PICK}장까지입니다.",
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 17.sp),
+                color = AppPalette.TextSecondary,
+            )
+            Spacer(Modifier.height(10.dp))
+            PhotoScanFrame(
+                onCamera = onCamera,
+                onPick = onPick,
                 enabled = enabled,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(buttonHeight),
-                contentPadding = PaddingValues(horizontal = 20.dp),
+                    .weight(1f)
+                    .heightIn(min = 190.dp),
+            )
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                PressButton(
+                    onClick = onCamera,
+                    enabled = enabled,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(52.dp),
+                ) {
+                    Icon(
+                        AppIcons.Camera,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(Modifier.width(7.dp))
+                    Text(
+                        "영수증 스캔",
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontSize = 14.sp,
+                            lineHeight = 18.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                        maxLines = 1,
+                    )
+                }
+                PressOutlinedButton(
+                    onClick = onPick,
+                    enabled = enabled,
+                    accent = AppPalette.CardBorder,
+                    contentColor = AppPalette.TextPrimary,
+                    container = AppPalette.SurfaceSummary,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(52.dp),
+                ) {
+                    Icon(
+                        AppIcons.Gallery,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(Modifier.width(7.dp))
+                    Text(
+                        "영수증 고르기",
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontSize = 14.sp,
+                            lineHeight = 18.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PhotoScanFrame(
+    onCamera: () -> Unit,
+    onPick: () -> Unit,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val transition = rememberInfiniteTransition(label = "photoSweep")
+    val progress = transition.animateFloat(
+        initialValue = 0.1f,
+        targetValue = 0.9f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = SCAN_SWEEP_MS, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "photoSweepProgress",
+    )
+    val shape = RoundedCornerShape(14.dp)
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(AppPalette.ScanPanel)
+            .border(1.dp, AppPalette.CardBorder, shape)
+            .clickable(
+                enabled = enabled,
+                role = Role.Button,
+                onClick = onCamera,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val inset = 14.dp.toPx()
+            val arm = 26.dp.toPx()
+            val sw = 2.5.dp.toPx()
+            val color = AppPalette.Mint
+            val w = size.width
+            val h = size.height
+            drawLine(color, Offset(inset, inset), Offset(inset + arm, inset), sw, StrokeCap.Round)
+            drawLine(color, Offset(inset, inset), Offset(inset, inset + arm), sw, StrokeCap.Round)
+            drawLine(color, Offset(w - inset, inset), Offset(w - inset - arm, inset), sw, StrokeCap.Round)
+            drawLine(color, Offset(w - inset, inset), Offset(w - inset, inset + arm), sw, StrokeCap.Round)
+            drawLine(color, Offset(inset, h - inset), Offset(inset + arm, h - inset), sw, StrokeCap.Round)
+            drawLine(color, Offset(inset, h - inset), Offset(inset, h - inset - arm), sw, StrokeCap.Round)
+            drawLine(color, Offset(w - inset, h - inset), Offset(w - inset - arm, h - inset), sw, StrokeCap.Round)
+            drawLine(color, Offset(w - inset, h - inset), Offset(w - inset, h - inset - arm), sw, StrokeCap.Round)
+
+            val lineY = h * progress.value
+            drawLine(
+                brush = Brush.horizontalGradient(
+                    colors = listOf(
+                        color.copy(alpha = 0f),
+                        color.copy(alpha = 0.85f),
+                        AppPalette.ScanLineCore,
+                        color.copy(alpha = 0.85f),
+                        color.copy(alpha = 0f),
+                    ),
+                    startX = inset,
+                    endX = w - inset,
+                ),
+                start = Offset(inset + 4.dp.toPx(), lineY),
+                end = Offset(w - inset - 4.dp.toPx(), lineY),
+                strokeWidth = 2.5.dp.toPx(),
+                cap = StrokeCap.Round,
+            )
+        }
+        Column(
+            modifier = Modifier.padding(horizontal = 20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(68.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(AppPalette.SurfaceCard.copy(alpha = 0.92f))
+                    .border(1.dp, AppPalette.Mint.copy(alpha = 0.45f), RoundedCornerShape(16.dp)),
+                contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    AppIcons.Gallery,
+                    AppIcons.Receipt,
                     contentDescription = null,
-                    modifier = Modifier.size(iconSize),
+                    tint = AppPalette.Mint,
+                    modifier = Modifier.size(36.dp),
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+            Text(
+                "여기에 영수증을 맞춰 촬영해 주세요",
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontSize = 14.sp,
+                    lineHeight = 19.sp,
+                    fontWeight = FontWeight.SemiBold,
+                ),
+                color = AppPalette.TextPrimary,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "+ 영수증 가져오기",
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                    fontWeight = FontWeight.Medium,
+                ),
+                color = AppPalette.Mint,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(enabled = enabled, onClick = onPick)
+                    .padding(horizontal = 8.dp, vertical = 5.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettlementStatusCard(vm: MainViewModel) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = PanelShape,
+        colors = CardDefaults.cardColors(containerColor = AppPalette.SurfaceCard),
+        border = BorderStroke(1.dp, AppPalette.CardBorder),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(24.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(AppPalette.Emerald.copy(alpha = 0.20f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        AppIcons.Check,
+                        contentDescription = null,
+                        tint = AppPalette.Mint,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    "실시간 정산 현황",
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontSize = 15.sp,
+                        lineHeight = 20.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                    color = AppPalette.TextPrimary,
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "작성자: ${vm.employeeName.ifBlank { "미입력" }}",
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 17.sp),
+                    color = AppPalette.TextSecondary,
+                    maxLines = 1,
                 )
                 Spacer(Modifier.width(10.dp))
                 Text(
-                    "영수증 고르기",
-                    style = MaterialTheme.typography.titleMedium,
+                    "대상: ${vm.nextFileName}",
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 17.sp),
+                    color = AppPalette.Mint,
+                    textAlign = TextAlign.End,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
             }
-            Text(
-                "영수증 고르기는 한 번에 ${MAX_PICK}장까지 고를 수 있습니다.",
-                style = MaterialTheme.typography.bodySmall,
-                color = AppPalette.TextSecondary,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "현재 저장 내역: ",
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 17.sp),
+                    color = AppPalette.TextSecondary,
+                )
+                Text(
+                    "${vm.entries.size}건 · 총 ${"%,d".format(vm.totalAmount)} 원",
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFeatureSettings = "tnum",
+                    ),
+                    color = AppPalette.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            if (vm.entries.isEmpty()) {
+                Text(
+                    "아직 저장된 내역이 없습니다.",
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 17.sp),
+                    color = AppPalette.TextSecondary,
+                )
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    vm.entries.take(4).forEach { entry ->
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = AppPalette.SurfaceSummary,
+                            border = BorderStroke(1.dp, AppPalette.CardBorder),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    "${entry.date} ${entry.item.ifBlank { entry.vendor }} ${"%,d".format(entry.amount)}원",
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontSize = 11.sp,
+                                        lineHeight = 15.sp,
+                                        fontFeatureSettings = "tnum",
+                                    ),
+                                    color = AppPalette.TextPrimary,
+                                    maxLines = 1,
+                                )
+                                Spacer(Modifier.width(5.dp))
+                                Icon(
+                                    AppIcons.Check,
+                                    contentDescription = null,
+                                    tint = AppPalette.Mint,
+                                    modifier = Modifier.size(12.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Row(verticalAlignment = Alignment.Top) {
+                Text(
+                    "촬영 팁: ",
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontSize = 11.sp,
+                        lineHeight = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                    color = AppPalette.Mint,
+                )
+                Text(
+                    "영수증을 평평하게 펴고 위에서 수직으로 찍으면 인식률이 높아집니다.",
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, lineHeight = 16.sp),
+                    color = AppPalette.TextSecondary,
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
     }
 }
@@ -1264,10 +2078,10 @@ private fun AnalyzingCard(state: Analyzing) {
 }
 
 /**
- * 위에서 아래로 내려오는 스캔 모션 프레임
+ * 스캔 모션 프레임
  *
- * `rememberInfiniteTransition` 으로 스캔 라인을 위 끝(0f)에서 아래 끝(1f)까지 반복 이동시킨다.
- * 라인 바로 위쪽에 빔이 지나간 자국 같은 잔광을 옅게 그린다.
+ * `rememberInfiniteTransition` 으로 스캔 라인을 위에서 아래로, 다시 아래에서 위로 왕복시킨다.
+ * 라인 주위에 빔 잔광을 옅게 그리며 가운데 작은 영수증 아이콘을 둔다.
  */
 @Composable
 private fun ScanMotionFrame(
@@ -1280,9 +2094,18 @@ private fun ScanMotionFrame(
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
             animation = tween(durationMillis = SCAN_SWEEP_MS, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
+            repeatMode = RepeatMode.Reverse,
         ),
         label = "scanSweepProgress",
+    )
+    val pulse = transition.animateFloat(
+        initialValue = 0.94f,
+        targetValue = 1.06f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 900),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "scanPulse",
     )
     val travel = progress.value
 
@@ -1290,6 +2113,7 @@ private fun ScanMotionFrame(
         modifier = modifier
             .clip(FieldShape)
             .background(AppPalette.ScanPanel),
+        contentAlignment = Alignment.Center,
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
@@ -1297,38 +2121,46 @@ private fun ScanMotionFrame(
             // 0f 이면 위 맨 끝, 1f 이면 아래 맨 끝
             val lineY = h * travel
 
-            if (lineY > 1f) {
-                val minEdge = lineY - 0.5f
-
-                // 1) 라인 위로 길게 번지는 은은한 잔광 (빔이 지나간 자국)
-                val trailStart = (lineY - h * 0.55f).coerceIn(0f, minEdge)
+            // 1) 라인 주위로 길게 번지는 은은한 잔광
+            val bandHalf = h * 0.34f
+            val bandTop = (lineY - bandHalf).coerceIn(0f, h)
+            val bandBottom = (lineY + bandHalf).coerceIn(0f, h)
+            if (bandBottom - bandTop > 1f) {
                 drawRect(
                     brush = Brush.verticalGradient(
                         colors = listOf(
                             accent.copy(alpha = 0f),
-                            accent.copy(alpha = 0.14f),
+                            accent.copy(alpha = 0.10f),
                             accent.copy(alpha = 0.30f),
+                            accent.copy(alpha = 0.10f),
+                            accent.copy(alpha = 0f),
                         ),
-                        startY = trailStart,
-                        endY = lineY,
+                        startY = bandTop,
+                        endY = bandBottom,
                     ),
-                    topLeft = Offset(0f, trailStart),
-                    size = Size(w, lineY - trailStart),
+                    topLeft = Offset(0f, bandTop),
+                    size = Size(w, bandBottom - bandTop),
                 )
+            }
 
-                // 2) 라인 바로 위 짧고 진한 잔광 띠
-                val nearStart = (lineY - 20.dp.toPx()).coerceIn(0f, minEdge)
+            // 2) 라인 양옆 짧고 진한 잔광 띠
+            val nearHalf = 18.dp.toPx()
+            val nearTop = (lineY - nearHalf).coerceIn(0f, h)
+            val nearBottom = (lineY + nearHalf).coerceIn(0f, h)
+            if (nearBottom - nearTop > 1f) {
                 drawRect(
                     brush = Brush.verticalGradient(
                         colors = listOf(
                             accent.copy(alpha = 0f),
-                            accent.copy(alpha = 0.55f),
+                            accent.copy(alpha = 0.45f),
+                            accent.copy(alpha = 0.45f),
+                            accent.copy(alpha = 0f),
                         ),
-                        startY = nearStart,
-                        endY = lineY,
+                        startY = nearTop,
+                        endY = nearBottom,
                     ),
-                    topLeft = Offset(0f, nearStart),
-                    size = Size(w, lineY - nearStart),
+                    topLeft = Offset(0f, nearTop),
+                    size = Size(w, nearBottom - nearTop),
                 )
             }
 
@@ -1347,6 +2179,26 @@ private fun ScanMotionFrame(
                 ),
                 topLeft = Offset(0f, lineTop),
                 size = Size(w, lineHeight),
+            )
+        }
+
+        // 가운데 작은 영수증 스캔 이미지
+        Surface(
+            modifier = Modifier.graphicsLayer {
+                scaleX = pulse.value
+                scaleY = pulse.value
+            },
+            shape = RoundedCornerShape(14.dp),
+            color = AppPalette.SurfaceCard.copy(alpha = 0.92f),
+            border = BorderStroke(1.dp, accent.copy(alpha = 0.5f)),
+        ) {
+            Icon(
+                AppIcons.Receipt,
+                contentDescription = null,
+                tint = accent,
+                modifier = Modifier
+                    .padding(10.dp)
+                    .size(28.dp),
             )
         }
     }
@@ -1903,73 +2755,238 @@ private fun ResultActions(onOpen: () -> Unit, onNew: () -> Unit, onBack: () -> U
 // ---------------------------------------------------------------- 누적 내역
 
 @Composable
-private fun SavedEntriesCard(vm: MainViewModel) {
+private fun SavedEntriesCard(vm: MainViewModel, modifier: Modifier = Modifier) {
     Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .cardPress(),
-        shape = CardShape,
+        modifier = modifier,
+        shape = PanelShape,
         colors = CardDefaults.cardColors(containerColor = AppPalette.SurfaceCard),
-        border = BorderStroke(1.dp, AppPalette.CardBorder),
+        border = BorderStroke(1.dp, AppPalette.Emerald.copy(alpha = 0.45f)),
     ) {
-        Column(
-            modifier = Modifier.padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    AppIcons.Receipt,
-                    contentDescription = null,
-                    tint = AppPalette.Mint,
-                    modifier = Modifier.size(20.dp),
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    "저장된 내역",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = AppPalette.TextPrimary,
-                    modifier = Modifier.weight(1f),
-                )
-                Tag(
-                    text = "${vm.entries.size}건",
-                    container = AppPalette.Emerald.copy(alpha = 0.18f),
-                    content = AppPalette.Mint,
-                )
-            }
-            MoneyText(
-                amount = vm.totalAmount,
-                style = MaterialTheme.typography.headlineSmall,
-                color = AppPalette.Mint,
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .width(3.dp)
+                    .fillMaxHeight()
+                    .background(AppPalette.Emerald),
             )
-            InfoRow("작성일", vm.writtenDate)
-            InfoRow("기간", vm.period)
-            InfoRow("저장 위치", vm.savedPath, mono = true)
-
-            HorizontalDivider(color = AppPalette.CardBorder)
-
-            vm.entries.forEach { entry ->
-                Row(
-                    modifier = Modifier.padding(vertical = 6.dp),
-                    verticalAlignment = Alignment.Top,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            ReceiptFormat.combinedText(entry.toFields()),
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                        Text(
-                            entry.vendor,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 17.dp, end = 14.dp, top = 14.dp, bottom = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(26.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(AppPalette.Emerald.copy(alpha = 0.16f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            AppIcons.Receipt,
+                            contentDescription = null,
+                            tint = AppPalette.Mint,
+                            modifier = Modifier.size(15.dp),
                         )
                     }
-                    Spacer(Modifier.width(12.dp))
-                    MoneyText(
-                        amount = entry.amount,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "저장된 내역",
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontSize = 15.sp,
+                            lineHeight = 20.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                        color = AppPalette.TextPrimary,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Tag(
+                        text = "${vm.entries.size}건",
+                        container = AppPalette.Emerald.copy(alpha = 0.20f),
+                        content = AppPalette.Mint,
                     )
                 }
+                Text(
+                    text = "${"%,d".format(vm.totalAmount)} 원",
+                    style = MaterialTheme.typography.headlineMedium.copy(
+                        fontSize = 30.sp,
+                        lineHeight = 36.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFeatureSettings = "tnum",
+                    ),
+                    color = AppPalette.Mint,
+                )
+                Spacer(Modifier.height(1.dp))
+                HistoryMetaRow("작성일", vm.writtenDate)
+                HistoryMetaRow("정산 기간", vm.period)
+                HistoryMetaRow("저장 위치", vm.savedPath, mono = true)
+            }
+        }
+    }
+}
+
+@Composable
+private fun HistoryMetaRow(label: String, value: String, mono: Boolean = false) {
+    Row(verticalAlignment = Alignment.Top) {
+        Text(
+            "•",
+            style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 18.sp),
+            color = AppPalette.TextSecondary,
+            modifier = Modifier.width(13.dp),
+        )
+        Text(
+            label,
+            style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 18.sp),
+            color = AppPalette.TextSecondary,
+            modifier = Modifier.width(64.dp),
+        )
+        Text(
+            value,
+            style = MaterialTheme.typography.bodySmall.copy(
+                fontSize = 12.sp,
+                lineHeight = 18.sp,
+                fontWeight = FontWeight.Medium,
+            ),
+            fontFamily = if (mono) FontFamily.Monospace else FontFamily.Default,
+            color = AppPalette.TextPrimary,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+@Composable
+private fun HistoryEntryCard(
+    entry: com.zoomtech.receipt.data.Entry,
+    number: Int,
+    highlight: Boolean = false,
+) {
+    val highlightColor = if (AppPalette.isDark) Color(0xFF60A5FA) else Color(0xFF2563EB)
+    val title = entry.vendor.ifBlank { entry.item.ifBlank { "영수증" } }
+    val subtitle = listOf(entry.item, entry.description)
+        .map { it.trim() }
+        .filter { it.isNotEmpty() && it != title }
+        .joinToString(" · ")
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .drawBehind {
+                val toothH = 5.dp.toPx()
+                val toothW = 10.dp.toPx()
+                val path = Path()
+                path.moveTo(0f, toothH)
+                var x = 0f
+                while (x < size.width) {
+                    val next = minOf(x + toothW, size.width)
+                    val mid = (x + next) / 2f
+                    path.lineTo(mid, 0f)
+                    path.lineTo(next, toothH)
+                    x = next
+                }
+                val bottomY = size.height - toothH
+                path.lineTo(size.width, bottomY)
+                x = size.width
+                while (x > 0f) {
+                    val next = maxOf(x - toothW, 0f)
+                    val mid = (x + next) / 2f
+                    path.lineTo(mid, size.height)
+                    path.lineTo(next, bottomY)
+                    x = next
+                }
+                path.close()
+                drawPath(path, AppPalette.SurfaceCard)
+                drawPath(
+                    path,
+                    if (highlight) highlightColor else AppPalette.CardBorder,
+                    style = Stroke(width = if (highlight) 1.6.dp.toPx() else 1.dp.toPx()),
+                )
+            },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 18.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    ReceiptFormat.normalizeDate(entry.date),
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
+                        fontWeight = FontWeight.Medium,
+                        fontFeatureSettings = "tnum",
+                    ),
+                    color = AppPalette.TextSecondary,
+                )
+                Spacer(Modifier.weight(1f))
+                Text(
+                    "NO.$number",
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontSize = 11.sp,
+                        lineHeight = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                        fontFeatureSettings = "tnum",
+                    ),
+                    color = if (highlight) highlightColor else AppPalette.TextSecondary,
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                title,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontSize = 17.sp,
+                    lineHeight = 23.sp,
+                    fontWeight = FontWeight.Bold,
+                ),
+                color = AppPalette.TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (subtitle.isNotBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 17.sp),
+                    color = AppPalette.TextSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.height(13.dp))
+            Canvas(modifier = Modifier
+                .fillMaxWidth()
+                .height(1.dp)) {
+                drawLine(
+                    color = AppPalette.CardBorder,
+                    start = Offset(0f, size.height / 2f),
+                    end = Offset(size.width, size.height / 2f),
+                    strokeWidth = 1.dp.toPx(),
+                    pathEffect = PathEffect.dashPathEffect(
+                        floatArrayOf(5.dp.toPx(), 4.dp.toPx()),
+                    ),
+                )
+            }
+            Spacer(Modifier.height(9.dp))
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text(
+                    "금액",
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 18.sp),
+                    color = AppPalette.TextSecondary,
+                )
+                Spacer(Modifier.weight(1f))
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    "${"%,d".format(entry.amount)}원",
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        fontSize = 21.sp,
+                        lineHeight = 26.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFeatureSettings = "tnum",
+                    ),
+                    color = AppPalette.TextPrimary,
+                    maxLines = 1,
+                )
             }
         }
     }
@@ -1984,6 +3001,8 @@ private fun MoneyText(amount: Int, style: TextStyle, color: Color) {
         style = style.copy(fontFeatureSettings = "tnum"),
         color = color,
         textAlign = TextAlign.End,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
     )
 }
 
@@ -1992,9 +3011,9 @@ private fun Tag(text: String, container: Color, content: Color) {
     Surface(shape = RoundedCornerShape(999.dp), color = container) {
         Text(
             text,
-            style = MaterialTheme.typography.labelMedium,
+            style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp, lineHeight = 14.sp),
             color = content,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
         )
     }
 }
@@ -2004,13 +3023,13 @@ private fun InfoRow(label: String, value: String, mono: Boolean = false) {
     Row(verticalAlignment = Alignment.Top) {
         Text(
             label,
-            style = MaterialTheme.typography.labelMedium,
+            style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp, lineHeight = 16.sp),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.width(72.dp),
+            modifier = Modifier.width(64.dp),
         )
         Text(
             value,
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 16.sp),
             fontFamily = if (mono) FontFamily.Monospace else FontFamily.Default,
             modifier = Modifier.weight(1f),
         )
@@ -2019,15 +3038,15 @@ private fun InfoRow(label: String, value: String, mono: Boolean = false) {
 
 @Composable
 private fun InfoBlock(label: String, value: String, mono: Boolean = false) {
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
         Text(
             label,
-            style = MaterialTheme.typography.labelMedium,
+            style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp, lineHeight = 15.sp),
             color = AppPalette.TextSecondary,
         )
         Text(
             value,
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 16.sp),
             fontFamily = if (mono) FontFamily.Monospace else FontFamily.Default,
             color = AppPalette.TextPrimary,
             fontWeight = if (mono) FontWeight.Medium else FontWeight.Normal,

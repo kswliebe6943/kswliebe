@@ -127,6 +127,14 @@ struct SaveSummary {
     var messages: [String] = []
 }
 
+/// 마지막 엑셀 생성·갱신 결과. 최종내역 화면의 배너에 쓴다.
+struct ExcelExportResult: Equatable {
+    let success: Bool
+    let message: String
+    let timeLabel: String
+    var path: String? = nil
+}
+
 /// 사진을 차례로 읽는 중인 상태
 struct Analyzing: Equatable {
     let done: Int
@@ -172,6 +180,10 @@ final class MainViewModel: ObservableObject {
     @Published var summary: SaveSummary? = nil
     /// Documents 폴더에 있는 마지막 xlsx
     @Published var outputFile: SavedFile? = nil
+    /// 엑셀 파일을 만드는 중인지
+    @Published var isCreatingExcel: Bool = false
+    /// 마지막 엑셀 생성·갱신 결과
+    @Published var lastExcelExport: ExcelExportResult? = nil
 
     let apiReady: Bool = GeminiReceipt.keyReady
 
@@ -608,7 +620,7 @@ final class MainViewModel: ObservableObject {
     /// 이미 저장된 내역 전체로 Documents 폴더의 엑셀을 다시 만든다.
     /// 같은 이름이면 덮어쓰고, 날짜가 다른 옛 파일은 지운다.
     func exportAll() {
-        if busy || analyzing != nil { return }
+        if busy || isCreatingExcel || analyzing != nil { return }
         if entries.isEmpty {
             showMessage("먼저 저장한 내역이 있어야 엑셀을 만들 수 있습니다.")
             return
@@ -619,7 +631,8 @@ final class MainViewModel: ObservableObject {
         }
 
         busy = true
-        progress = "엑셀 파일을 쓰는 중"
+        isCreatingExcel = true
+        progress = "Documents 폴더에 엑셀 파일을 쓰는 중"
         Task {
             let all = entries
             let now = Date()
@@ -635,8 +648,29 @@ final class MainViewModel: ObservableObject {
             } catch {
                 errorText = "엑셀 파일을 만들지 못했다: \(error.localizedDescription)"
             }
+            let doneAt = Date()
+            let timeLabel = Self.exportTimeLabel(doneAt)
             progress = nil
             busy = false
+            isCreatingExcel = false
+
+            if let saved {
+                lastExcelExport = ExcelExportResult(
+                    success: true,
+                    message: "엑셀 파일이 생성되었습니다.",
+                    timeLabel: timeLabel,
+                    path: saved.path
+                )
+                showMessage("엑셀 파일이 생성되었습니다.\n\(saved.path)")
+            } else {
+                let failureMessage = errorText ?? "엑셀 파일을 만들지 못했다."
+                lastExcelExport = ExcelExportResult(
+                    success: false,
+                    message: failureMessage,
+                    timeLabel: timeLabel
+                )
+                showMessage(failureMessage)
+            }
 
             summary = SaveSummary(
                 savedCount: saved == nil ? 0 : all.count,
@@ -649,10 +683,15 @@ final class MainViewModel: ObservableObject {
                 totalAmount: all.reduce(0) { $0 + $1.amount },
                 messages: errorText.map { [$0] } ?? []
             )
-            if let errorText {
-                showMessage(errorText)
-            }
         }
+    }
+
+    /// 엑셀 생성 완료 시각을 `yyyy-MM-dd HH:mm` 로 적는다.
+    private static func exportTimeLabel(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "ko_KR")
+        formatter.dateFormat = "yyyy-MM-dd HH:mm"
+        return formatter.string(from: date)
     }
 
     /// 최신 엑셀 파일을 만든 뒤 공유 창을 연다.

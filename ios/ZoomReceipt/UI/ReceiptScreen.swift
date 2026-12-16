@@ -172,6 +172,7 @@ struct ReceiptScreen: View {
             if vm.draftCount > 0 && vm.analyzing == nil {
                 DraftCard(count: vm.draftCount, onOpen: vm.openReview)
             }
+            SettlementStatusCard(vm: vm)
 
         case .review:
             if let notice = vm.notice {
@@ -216,17 +217,85 @@ struct ReceiptScreen: View {
             SavedDuplicateCard(groups: Array(duplicateGroups))
         }
         if vm.entries.isEmpty {
-            EmptyHistoryCard()
+            EmptyHistoryCard {
+                vm.selectTab(.scan)
+            }
         } else {
             SavedEntriesCard(vm: vm)
+            Text("상세 내역 (\(vm.entries.count)건)")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundColor(p.textPrimary)
+                .padding(.leading, 2)
+                .padding(.top, 2)
+            let reversed = Array(vm.entries.reversed())
+            ForEach(reversed.indices, id: \.self) { index in
+                HistoryEntryCard(
+                    entry: reversed[index],
+                    number: vm.entries.count - index,
+                    highlight: index == 0
+                )
+            }
+            PrimaryButton(
+                title: "영수증 추가",
+                systemImage: "viewfinder",
+                verticalPadding: 14
+            ) {
+                vm.selectTab(.scan)
+            }
+            .padding(.top, 4)
         }
     }
 
     @ViewBuilder
     private var finalContent: some View {
         FinalSummaryCard(vm: vm)
-        if let summary = vm.summary {
-            ResultCard(summary: summary)
+        FinalStatusCard(vm: vm)
+        VStack(alignment: .leading, spacing: 10) {
+            if let result = vm.lastExcelExport {
+                ExcelExportBanner(result: result)
+            }
+            PrimaryButton(
+                title: "엑셀 파일 만들기 · 갱신",
+                systemImage: "square.and.arrow.down",
+                enabled: !vm.busy && !vm.isCreatingExcel && !vm.entries.isEmpty && vm.canSave,
+                verticalPadding: 18,
+                isLoading: vm.isCreatingExcel,
+                loadingTitle: "엑셀 만드는 중..."
+            ) {
+                vm.exportAll()
+            }
+            PrimaryButton(
+                title: "엑셀 파일 공유",
+                systemImage: "square.and.arrow.up",
+                container: p.share,
+                contentColor: p.onShare,
+                enabled: !vm.busy && !vm.entries.isEmpty && vm.canSave,
+                verticalPadding: 18
+            ) {
+                vm.shareOutput()
+            }
+            OutlinedButton(
+                title: "저장한 엑셀 열기",
+                systemImage: "arrow.up.forward.app",
+                accent: p.textSecondary,
+                enabled: !vm.busy,
+                verticalPadding: 18
+            ) {
+                vm.openOutput()
+            }
+            OutlinedButton(
+                title: "엑셀 양식으로 출력",
+                systemImage: "printer",
+                enabled: !vm.busy && !vm.entries.isEmpty && vm.canSave,
+                verticalPadding: 14
+            ) {
+                vm.printOutput()
+            }
+            Text("공유를 누르면 최신 엑셀을 다시 만든 뒤 카카오톡·문자·메일 등으로 공유합니다.")
+                .font(.system(size: 11))
+                .foregroundColor(p.textSecondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity, alignment: .center)
         }
     }
 

@@ -13,69 +13,54 @@ struct PhotoCard: View {
     @State private var showPicker = false
     @State private var loading = false
 
-    private var buttonHeight: CGFloat {
-        let height = UIScreen.main.bounds.height
-        return min(max(height * 0.11, 76), 120)
-    }
-
-    private var iconSize: CGFloat {
-        let height = UIScreen.main.bounds.height
-        return min(max(height * 0.032, 24), 34)
-    }
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("영수증 사진 넣기")
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundColor(p.textPrimary)
-            Text("인쇄된 글자와 볼펜 메모가 같이 보이게 찍어 주세요. 사진은 한 장씩 차례로 읽습니다.")
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Image(systemName: "camera")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundColor(p.mint)
+                Text("영수증 사진 넣기")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(p.textPrimary)
+            }
+            Text("인쇄된 글자와 볼펜 메모가 같이 보이게 찍어 주세요.\n사진은 한 장씩 차례로 읽으며, 고르기는 한 번에 \(maxPick)장까지입니다.")
                 .font(.system(size: 12))
                 .foregroundColor(p.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 5)
+                .padding(.bottom, 10)
 
-            Button(action: onCamera) {
-                HStack(spacing: 10) {
-                    Image(systemName: "camera.viewfinder")
-                        .font(.system(size: iconSize * 0.82, weight: .semibold))
-                    Text("영수증 스캔")
-                        .font(.system(size: 17, weight: .semibold))
+            PhotoScanFrame(
+                palette: p,
+                enabled: enabled,
+                onCamera: onCamera,
+                onPick: { if !loading { showPicker = true } }
+            )
+            .frame(height: 220)
+
+            HStack(spacing: 10) {
+                PrimaryButton(
+                    title: "영수증 스캔",
+                    systemImage: "camera",
+                    enabled: enabled,
+                    verticalPadding: 16
+                ) {
+                    onCamera()
                 }
-                .frame(maxWidth: .infinity)
-                .frame(height: buttonHeight)
-                .background(p.emerald.opacity(enabled ? 1.0 : 0.28))
-                .foregroundColor(p.onEmerald.opacity(enabled ? 1.0 : 0.55))
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            }
-            .buttonStyle(PressButtonStyle())
-            .disabled(!enabled)
-
-            Button(action: { showPicker = true }) {
-                HStack(spacing: 10) {
-                    Image(systemName: "photo.on.rectangle")
-                        .font(.system(size: iconSize * 0.82, weight: .semibold))
-                        .foregroundColor(enabled && !loading ? p.mint : p.mint.opacity(0.4))
-                    Text("영수증 고르기")
-                        .font(.system(size: 17, weight: .semibold))
+                OutlinedButton(
+                    title: "영수증 고르기",
+                    systemImage: "photo.on.rectangle",
+                    accent: p.cardBorder,
+                    contentColor: p.textPrimary,
+                    enabled: enabled && !loading,
+                    verticalPadding: 16
+                ) {
+                    showPicker = true
                 }
-                .frame(maxWidth: .infinity)
-                .frame(height: buttonHeight)
-                .foregroundColor(p.textPrimary.opacity(enabled ? 1.0 : 0.45))
-                .background(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(p.mint.opacity(0.0001))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .stroke(p.mint.opacity(enabled && !loading ? 0.6 : 0.22), lineWidth: 1)
-                )
             }
-            .buttonStyle(PressButtonStyle())
-            .disabled(!enabled || loading)
-
-            Text("영수증 고르기는 한 번에 \(maxPick)장까지 고를 수 있습니다.")
-                .font(.system(size: 12))
-                .foregroundColor(p.textSecondary)
+            .padding(.top, 10)
         }
-        .cardStyle(background: p.surfaceCard, border: p.cardBorder)
+        .panelStyle(background: p.surfaceCard, border: p.cardBorder)
         .photosPicker(
             isPresented: $showPicker,
             selection: $picks,
@@ -102,6 +87,214 @@ struct PhotoCard: View {
                 }
             }
         }
+    }
+}
+
+/// 영수증을 맞추는 스캔 프레임. 모서리 괄호와 움직이는 스캔 라인, 가운데 영수증 아이콘.
+struct PhotoScanFrame: View {
+    let palette: Palette
+    let enabled: Bool
+    let onCamera: () -> Void
+    let onPick: () -> Void
+    @State private var travel: CGFloat = 0.1
+
+    var body: some View {
+        ZStack {
+            Canvas { context, size in
+                let w = size.width
+                let h = size.height
+                let inset: CGFloat = 14
+                let arm: CGFloat = 26
+                let sw: CGFloat = 2.5
+                let color = palette.mint
+
+                var corners = Path()
+                corners.move(to: CGPoint(x: inset, y: inset + arm))
+                corners.addLine(to: CGPoint(x: inset, y: inset))
+                corners.addLine(to: CGPoint(x: inset + arm, y: inset))
+                corners.move(to: CGPoint(x: w - inset - arm, y: inset))
+                corners.addLine(to: CGPoint(x: w - inset, y: inset))
+                corners.addLine(to: CGPoint(x: w - inset, y: inset + arm))
+                corners.move(to: CGPoint(x: inset, y: h - inset - arm))
+                corners.addLine(to: CGPoint(x: inset, y: h - inset))
+                corners.addLine(to: CGPoint(x: inset + arm, y: h - inset))
+                corners.move(to: CGPoint(x: w - inset - arm, y: h - inset))
+                corners.addLine(to: CGPoint(x: w - inset, y: h - inset))
+                corners.addLine(to: CGPoint(x: w - inset, y: h - inset - arm))
+                context.stroke(
+                    corners,
+                    with: .color(color),
+                    style: StrokeStyle(lineWidth: sw, lineCap: .round, lineJoin: .round)
+                )
+
+                let lineY = h * travel
+                let x0 = inset + 4
+                let x1 = w - inset - 4
+                if x1 > x0 {
+                    var line = Path()
+                    line.move(to: CGPoint(x: x0, y: lineY))
+                    line.addLine(to: CGPoint(x: x1, y: lineY))
+                    context.stroke(
+                        line,
+                        with: .linearGradient(
+                            Gradient(colors: [
+                                color.opacity(0),
+                                color.opacity(0.85),
+                                palette.scanLineCore,
+                                color.opacity(0.85),
+                                color.opacity(0),
+                            ]),
+                            startPoint: CGPoint(x: x0, y: lineY),
+                            endPoint: CGPoint(x: x1, y: lineY)
+                        ),
+                        style: StrokeStyle(lineWidth: sw, lineCap: .round)
+                    )
+                }
+            }
+
+            Button(action: onCamera) {
+                Color.clear
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!enabled)
+
+            VStack(spacing: 0) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(palette.surfaceCard.opacity(0.92))
+                        .frame(width: 68, height: 68)
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .stroke(palette.mint.opacity(0.45), lineWidth: 1)
+                        .frame(width: 68, height: 68)
+                    Image(systemName: "doc.text")
+                        .font(.system(size: 28, weight: .semibold))
+                        .foregroundColor(palette.mint)
+                }
+                Text("여기에 영수증을 맞춰 촬영해 주세요")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(palette.textPrimary)
+                    .multilineTextAlignment(.center)
+                    .padding(.top, 12)
+                Button(action: onPick) {
+                    Text("+ 영수증 가져오기")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundColor(palette.mint)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!enabled)
+                .padding(.top, 2)
+            }
+            .padding(.horizontal, 20)
+        }
+        .background(palette.scanPanel)
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(palette.cardBorder, lineWidth: 1)
+        )
+        .onAppear {
+            travel = 0.1
+            withAnimation(.linear(duration: 1.7).repeatForever(autoreverses: true)) {
+                travel = 0.9
+            }
+        }
+    }
+}
+
+/// 실시간 정산 현황 카드
+struct SettlementStatusCard: View {
+    @ObservedObject var vm: MainViewModel
+    @Environment(\.palette) private var p
+
+    private var authorText: String {
+        let name = vm.employeeName.trimmingCharacters(in: .whitespaces)
+        return name.isEmpty ? "미입력" : name
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 8) {
+                ZStack {
+                    Circle()
+                        .fill(p.emerald.opacity(0.20))
+                        .frame(width: 24, height: 24)
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundColor(p.mint)
+                }
+                Text("실시간 정산 현황")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(p.textPrimary)
+            }
+            HStack(spacing: 10) {
+                Text("작성자: \(authorText)")
+                    .font(.system(size: 12))
+                    .foregroundColor(p.textSecondary)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                Text("대상: \(vm.nextFileName)")
+                    .font(.system(size: 12))
+                    .foregroundColor(p.mint)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            HStack(spacing: 0) {
+                Text("현재 저장 내역: ")
+                    .font(.system(size: 12))
+                    .foregroundColor(p.textSecondary)
+                Text("\(vm.entries.count)건 · 총 \(ReceiptFormat.formattedNumber(vm.totalAmount)) 원")
+                    .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                    .foregroundColor(p.textPrimary)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if vm.entries.isEmpty {
+                Text("아직 저장된 내역이 없습니다.")
+                    .font(.system(size: 12))
+                    .foregroundColor(p.textSecondary)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(Array(vm.entries.suffix(4))) { entry in
+                            HStack(spacing: 5) {
+                                Text("\(entry.date) \(entry.item.isEmpty ? entry.vendor : entry.item) \(ReceiptFormat.formattedNumber(entry.amount))원")
+                                    .font(.system(size: 11, weight: .medium).monospacedDigit())
+                                    .foregroundColor(p.textPrimary)
+                                    .lineLimit(1)
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 9, weight: .bold))
+                                    .foregroundColor(p.mint)
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .background(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(p.surfaceSummary)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .stroke(p.cardBorder, lineWidth: 1)
+                            )
+                        }
+                    }
+                }
+            }
+            HStack(alignment: .top, spacing: 0) {
+                Text("촬영 팁: ")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(p.mint)
+                Text("영수증을 평평하게 펴고 위에서 수직으로 찍으면 인식률이 높아집니다.")
+                    .font(.system(size: 11))
+                    .foregroundColor(p.textSecondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .panelStyle(background: p.surfaceCard, border: p.cardBorder)
     }
 }
 
